@@ -1,0 +1,109 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { evaluateSignal, checkExit, RULES } from './strategy.js';
+
+// Mesin paper: tidak ada wallet, tidak ada jalur live sama sekali.
+export class PaperEngine {
+  constructor(cfg, dataDir) {
+    this.cfg = cfg; this.dataDir = dataDir;
+    this.statePath = path.join(dataDir, 'state.json');
+    this.logPath = path.join(dataDir, 'midcap.jsonl');
+    this.state = this._load();
+  }
+  _load() {
+    try {
+      const s = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+      if (s && Array.isArray(s.open) && Array.isArray(s.closed)) return s;
+    } catch {}
+    return { startedAt: Date.now(), open: [], closed: [], signals: [], lastEntryAt: {}, lastEvaluated: {}, watchlist: [], cycles: 0, lastCycleAt: null, lastDiscoveryAt: null };
+  }
+  save() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = this.statePath + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(this.state));
+    fs.renameSync(tmp, this.statePath);
+  }
+  log(event, obj = {}) {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      fs.appendFileSync(this.logPath, JSON.stringify({ event, at: Date.now(), mode: 'paper', ...obj }) + '\n');
+    } catch {}
+  }
+  killActive() {
+    return process.env.MIDCAP_KILL_SWITCH === '1' || fs.existsSync(path.join(this.dataDir, 'KILL'));
+  }
+  // Proses candle tertutup satu pool: exit posisi terbuka dulu, lalu sinyal
+  // baru di candle yang belum dievaluasi (catch-up sesudah bot mati).
+  processPool(info, rows) {
+    const events = [];
+    const pos = this.state.open.find(p => p.pool === info.pool);
+    if (pos) {
+      const ex = checkExit(rows, pos.entryTs, pos.entryPrice);
+      if (ex) {
+        this.state.open = this.state.open.filter(p => p !== pos);
+        const closed = { ...pos, exitTs: ex.ts, exitReason: ex.reason, netPct: +ex.netPct.toFixed(2), pnlUsd: +(this.cfg.size_usd * ex.netPct / 100).toFixed(2), holdHours: +(ex.holdCandles / 4).toFixed(2) };
+        this.state.closed.push(closed);
+        this.log('order_exit', closed); events.push(['exit', closed]);
+      }
+    }
+    const last = this.state.lastEvaluated[info.pool] || 0;
+    for (let i = 96; i < rows.length; i++) {
+      if (rows[i][0] <= last) continue;
+      this.state.lastEvaluated[info.pool] = rows[i][0];
+      const sig = evaluateSignal(rows, i, info.scale);
+      if (!sig) continue;
+      const rec = { pool: info.pool, name: info.name, ...sig, mc: Math.round(sig.mc), depth: +sig.depth.toFixed(3) };
+      const cooldownUntil = (this.state.lastEntryAt[info.pool] || 0) + RULES.cooldownSec;
+      let decision = 'order';
+      if (this.state.open.some(p => p.pool === info.pool)) decision = 'ditolak_posisi_terbuka';
+      else if (sig.ts < cooldownUntil) decision = 'ditolak_cooldown_24j';
+      else if (this.killActive()) decision = 'ditolak_kill_switch';
+      else if (this.state.open.length >= this.cfg.max_positions) decision = 'ditolak_maks_posisi';
+      rec.decision = decision;
+      this.state.signals.push(rec);
+      if (this.state.signals.length > 500) this.state.signals = this.state.signals.slice(-500);
+      this.log('signal', rec); events.push(['signal', rec]);
+      if (decision === 'order') {
+        const p = { pool: info.pool, name: info.name, entryTs: sig.ts, entryPrice: sig.entryPrice, mc: rec.mc, depth: rec.depth, support: sig.support, touches: sig.touches, sizeUsd: this.cfg.size_usd };
+        this.state.open.push(p);
+        this.state.lastEntryAt[info.pool] = sig.ts;
+        this.log('order_open', p); events.push(['open', p]);
+        // Posisi baru bisa langsung kena exit di candle catch-up berikutnya.
+        const ex = checkExit(rows, p.entryTs, p.entryPrice);
+        if (ex) {
+          this.state.open = this.state.open.filter(x => x !== p);
+          const closed = { ...p, exitTs: ex.ts, exitReason: ex.reason, netPct: +ex.netPct.toFixed(2), pnlUsd: +(this.cfg.size_usd * ex.netPct / 100).toFixed(2), holdHours: +(ex.holdCandles / 4).toFixed(2) };
+          this.state.closed.push(closed);
+          this.log('order_exit', closed); events.push(['exit', closed]);
+        }
+      }
+    }
+    return events;
+  }
+  stats() {
+    const c = this.state.closed, nets = c.map(x => x.netPct);
+    const wins = nets.filter(x => x > 0);
+    const pnl = c.reduce((s, x) => s + x.pnlUsd, 0);
+    return {
+      balanceUsd: +(this.cfg.paper_balance_usd + pnl).toFixed(2),
+      pnlUsd: +pnl.toFixed(2), trades: c.length, open: this.state.open.length,
+      wr: c.length ? +(wins.length / c.length * 100).toFixed(1) : null,
+      expectancyPct: c.length ? +(nets.reduce((a, b) => a + b, 0) / c.length).toFixed(2) : null,
+      signals: this.state.signals.length,
+      orders: this.state.signals.filter(s => s.decision === 'order').length,
+    };
+  }
+  publicState(dataStats = {}) {
+    const s = this.state;
+    return {
+      mode: 'paper', startedAt: s.startedAt, cycles: s.cycles,
+      lastCycleAt: s.lastCycleAt, lastDiscoveryAt: s.lastDiscoveryAt,
+      watchlist: s.watchlist.length, kill: this.killActive(),
+      watch: s.watchlist.slice(0, 12).map(w => ({ name: w.name, fdv: Math.round(w.fdv || 0), vol24: Math.round(w.vol24 || 0), dex: w.dex || '-' })),
+      stats: this.stats(), data: dataStats,
+      open: s.open, closed: s.closed.slice(-20).reverse(),
+      signals: s.signals.slice(-20).reverse(),
+      rules: 'MC $100K-$500K · pullback 25-60% high 24j · support ≥2x/12j + candle hijau · TP +30% / SL -15% / time 24j · biaya 1% · cooldown 24j',
+    };
+  }
+}
