@@ -69,7 +69,8 @@ ok(eng2.state.signals.length === 1, 'candle lama tidak dievaluasi ulang');
 const html = renderMiniApp();
 ok(html.includes('PAPER TRADING') && html.includes('Saldo paper') && html.includes('Open position'), 'miniapp badge + kartu utama');
 ok(html.includes('MY WATCH LIST') && html.includes('RECENT ORDERS') && html.includes('#07090d'), 'miniapp gelap watchlist+orders');
-ok(html.includes('MC ') && html.includes('Pullback entry') && html.includes('high 24j') && html.includes('Unrealized net') && html.includes('TP +30% di MC'), 'miniapp detail sub-order MC/pullback/target');
+ok(html.includes('MC ') && html.includes('Pullback entry') && html.includes('high 24j') && html.includes('Unrealized net') && html.includes('TP +30% di MC'), 'miniapp detail order MC/pullback/target');
+ok(html.includes('data-view="orders"') && html.includes('id="view-orders"') && html.includes('ordersFull') && html.includes('Detail lengkap di menu Orders'), 'detail di menu Orders, recent orders simpel');
 ok(Array.isArray(eng.publicState().watch), 'state watchlist untuk tabel');
 ok(!html.includes('private'), 'miniapp tanpa data sensitif');
 
