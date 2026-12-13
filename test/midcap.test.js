@@ -52,7 +52,7 @@ const cleanSec = evaluateSecurity(
   { mcUsd: 204000, volumeUsd: 400000 }, {});
 ok(cleanSec.pass, 'filter keamanan clean lolos');
 const eng = new PaperEngine(cfg, dir);
-eng.processPool({ pool: 'P1', mint: 'M1', name: 'P1 / SOL', scale: 200000 }, r, cleanSec);
+eng.processPool({ pool: 'P1', mint: 'M1', name: 'P1 / SOL', scale: 200000 }, r, cleanSec, { mode: 'replay' });
 ok(eng.state.closed.length === 1 && eng.state.closed[0].exitReason === 'tp', 'engine order+exit TP');
 const cl = eng.state.closed[0];
 ok(cl.entryMc === 204000 && cl.exitMc === Math.round(204000 * 1.3), 'detail order MC open->close TP');
@@ -62,7 +62,7 @@ ok(eng.stats().balanceUsd === 1029, 'saldo paper 1000+29');
 eng.save();
 const eng2 = new PaperEngine(cfg, dir);
 ok(eng2.state.closed.length === 1, 'state persisten sesudah restart');
-eng2.processPool({ pool: 'P1', mint: 'M1', name: 'P1 / SOL', scale: 200000 }, r, cleanSec);
+eng2.processPool({ pool: 'P1', mint: 'M1', name: 'P1 / SOL', scale: 200000 }, r, cleanSec, { mode: 'replay' });
 ok(eng2.state.signals.length === 1, 'candle lama tidak dievaluasi ulang');
 
 // Mini App gelap elegan ala TradeXpro: sidebar, KPI, watchlist, orders.
@@ -103,7 +103,7 @@ ok(mintFromPool({ relationships: { base_token: { data: { id: 'solana_11111111111
 // Engine menolak sinyal kotor, tidak membuka order.
 const engDirty = new PaperEngine(cfg, fs.mkdtempSync('/tmp/midcap-dirty-'));
 const dirty = evaluateSecurity({ ...base, snipedPct: 45 }, ctx, {});
-engDirty.processPool({ pool: 'P2', mint: 'M2', name: 'P2 / SOL', scale: 200000 }, r, dirty);
+engDirty.processPool({ pool: 'P2', mint: 'M2', name: 'P2 / SOL', scale: 200000 }, r, dirty, { mode: 'replay' });
 ok(engDirty.state.open.length === 0 && engDirty.state.closed.length === 0, 'sinyal kotor tidak jadi order');
 ok(engDirty.state.signals[0].decision === 'ditolak_filter_keamanan', 'keputusan ditolak_filter_keamanan tercatat');
 ok(engDirty.stats().securityRejected === 1, 'statistik securityRejected');
@@ -130,3 +130,18 @@ ok(Date.now() - t0 >= 110, 'start request dispacing, tidak burst');
 ok(maxInFlight === 2, 'request paralel sampai batas concurrency');
 ok(ds.calls === 5 && ds.errors === 0, 'semua request pacing sukses');
 console.log(`midcap pacing test PASS (${n} check total)`);
+
+// Forward murni: sinyal historis pool baru TIDAK dibuka retroaktif;
+// hanya candle tertutup terakhir yang baru tutup yang jadi order.
+const engFwd = new PaperEngine(cfg, fs.mkdtempSync('/tmp/midcap-fwd-'));
+engFwd.processPool({ pool: 'PF', mint: 'MF', name: 'PF / SOL', scale: 200000 }, r, cleanSec,
+  { nowSec: r[121][0] + 900 + 86400 });
+ok(engFwd.state.signals.length === 0 && engFwd.state.open.length === 0 && engFwd.state.closed.length === 0,
+  'forward: replay historis ditolak, sampel paper tidak terkontaminasi');
+const engFresh = new PaperEngine(cfg, fs.mkdtempSync('/tmp/midcap-fresh-'));
+const freshRows = r.slice(0, 121); // candle sinyal = candle tertutup terakhir
+engFresh.processPool({ pool: 'PN', mint: 'MN', name: 'PN / SOL', scale: 200000 }, freshRows, cleanSec,
+  { nowSec: freshRows[120][0] + 900 + 120 });
+ok(engFresh.state.open.length === 1 && engFresh.state.closed.length === 0, 'forward: sinyal candle terakhir baru tutup jadi order terbuka');
+ok(engFresh.state.signals[0].forward === true && engFresh.state.signals[0].signalAgeSec === 120, 'forward: sinyal dilabeli forward + umur sinyal');
+console.log(`midcap forward test PASS (${n} check total)`);

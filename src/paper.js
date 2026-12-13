@@ -44,11 +44,19 @@ export class PaperEngine {
       pnlUsd: +(this.cfg.size_usd * ex.netPct / 100).toFixed(2),
       holdHours: +(ex.holdCandles / 4).toFixed(2) };
   }
-  // Proses candle tertutup satu pool: exit posisi terbuka dulu, lalu sinyal
-  // baru di candle yang belum dievaluasi (catch-up sesudah bot mati).
+  // Proses candle tertutup satu pool: exit posisi terbuka dulu, lalu sinyal.
+  // Mode forward (default, paper-forward murni): sinyal HANYA dari candle
+  // tertutup terakhir dan hanya bila baru tutup (<=30 menit). Candle historis
+  // pool yang baru masuk watchlist / terlewat saat bot mati TIDAK dibuka
+  // retroaktif — entry di harga lama + exit dari candle yang sudah diketahui
+  // adalah replay backtest, bukan bukti paper, dan akan mengotori sampel
+  // validasi. Exit posisi yang dibuka forward tetap catch-up (sah).
+  // Mode replay hanya untuk demo/test sintetis.
   // security: hasil evaluateSecurity untuk kandidat sinyal siklus ini
   // (null = belum dicek -> ditolak unverified, exit tetap jalan).
-  processPool(info, rows, security = null) {
+  processPool(info, rows, security = null, opts = {}) {
+    const mode = opts.mode || 'forward';
+    const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
     const events = [];
     const pos = this.state.open.find(p => p.pool === info.pool);
     if (pos) {
@@ -73,9 +81,17 @@ export class PaperEngine {
     for (let i = 96; i < rows.length; i++) {
       if (rows[i][0] <= last) continue;
       this.state.lastEvaluated[info.pool] = rows[i][0];
+      if (mode === 'forward') {
+        // Hanya candle tertutup terakhir, dan tutupnya <=30 menit lalu
+        // (sweep ~5 menit + jeda 429; lebih tua dari itu harga entry
+        // close candle sudah tidak bisa diambil).
+        if (i < rows.length - 1) continue;
+        if (nowSec - (rows[i][0] + 900) > 1800) continue;
+      }
       const sig = evaluateSignal(rows, i, info.scale);
       if (!sig) continue;
       const rec = { pool: info.pool, mint: info.mint || null, name: info.name, ...sig, mc: Math.round(sig.mc), depth: +sig.depth.toFixed(3),
+        forward: mode === 'forward', signalAgeSec: mode === 'forward' ? nowSec - (sig.ts + 900) : null,
         security: security ? { pass: security.pass, reasons: security.reasons, unverified: security.unverified, warnings: security.warnings, metrics: security.metrics } : null };
       const cooldownUntil = (this.state.lastEntryAt[info.pool] || 0) + RULES.cooldownSec;
       let decision = 'order';

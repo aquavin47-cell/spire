@@ -7,16 +7,16 @@ import { startMiniApp } from './miniapp.js';
 import { evaluateSignal } from './strategy.js';
 import { SecurityChecker, evaluateSecurity } from './security.js';
 
-// Sinyal baru yang belum dievaluasi di pool ini (untuk cek keamanan
-// hanya pada kandidat, bukan seluruh watchlist).
-function peekSignal(eng, info, rows) {
-  const last = eng.state.lastEvaluated[info.pool] || 0;
-  for (let i = 96; i < rows.length; i++) {
-    if (rows[i][0] <= last) continue;
-    const sig = evaluateSignal(rows, i, info.scale);
-    if (sig) return sig;
-  }
-  return null;
+// Kandidat sinyal forward pool ini: hanya candle tertutup terakhir yang
+// baru tutup (<=30 menit) dan belum dievaluasi — sama persis dengan yang
+// akan dibuka PaperEngine mode forward, supaya cek keamanan tidak
+// terbuang untuk sinyal historis/replay.
+function peekSignal(eng, info, rows, nowSec = Math.floor(Date.now() / 1000)) {
+  const i = rows.length - 1;
+  if (i < 96) return null;
+  if (rows[i][0] <= (eng.state.lastEvaluated[info.pool] || 0)) return null;
+  if (nowSec - (rows[i][0] + 900) > 1800) return null;
+  return evaluateSignal(rows, i, info.scale);
 }
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -50,7 +50,7 @@ function demo() {
   const clean = evaluateSecurity(
     { devPct: 0, insiderPct: 0, snipedPct: 18, snipedSource: 'demo', totalHolders: 800, largestPct: 4, scoreNormalised: 12, rugged: false, mintAuthority: null, freezeAuthority: null },
     { mcUsd: 204000, volumeUsd: 400000 }, {});
-  const events = eng.processPool({ pool: 'DEMO', mint: 'DEMO', name: 'DEMO / SOL', scale: 200000 }, rows, clean);
+  const events = eng.processPool({ pool: 'DEMO', mint: 'DEMO', name: 'DEMO / SOL', scale: 200000 }, rows, clean, { mode: 'replay' });
   console.log('[midcap] demo events:', events.map(([k, v]) => k + ':' + (v.decision || v.exitReason || '')).join(' '));
   console.log('[midcap] demo stats:', JSON.stringify(eng.stats()));
   if (!eng.state.closed.length) { console.error('[midcap] demo GAGAL: tidak ada trade tertutup'); process.exit(1); }
@@ -110,7 +110,10 @@ async function main() {
                 console.log(`[midcap] keamanan ${info.name} pass=${security.pass} alasan=${[...security.reasons, ...security.unverified].join(',') || '-'} dev=${security.metrics.devPct}% insider=${security.metrics.insiderPct}% snipedProxy=${security.metrics.snipedPct}% feeMcRatio=${security.metrics.feeMcRatio}`);
               }
               for (const [kind, v] of eng.processPool(info, rows, security)) {
-                console.log(`[midcap] ${kind} ${v.name} ${v.decision || v.exitReason || ''} MC $${v.mc || '-'}`);
+                // Exit: tampilkan MC entry -> MC exit (sebelumnya hanya
+                // MC entry, terbaca seolah exit di MC yang sama).
+                const mcTxt = kind === 'exit' ? `MC $${v.entryMc || v.mc || '-'} -> $${v.exitMc || '-'}` : `MC $${v.mc || '-'}`;
+                console.log(`[midcap] ${kind} ${v.name} ${v.decision || v.exitReason || ''} ${mcTxt}`);
               }
             }
           } catch (e) {
