@@ -101,7 +101,11 @@ async function main() {
           try {
             const rows = await ds.candles(info.pool);
             if (rows.length) {
-              info.scale = info.fdv / rows[rows.length - 1][4];
+              // scale = supply (fdv/price saat discovery), BUKAN fdv/close
+              // terakhir — itu membuat MC sinyal selalu = FDV discovery
+              // yang basi sampai 1 jam. Bentuk ini juga menyembuhkan
+              // watchlist lama di state.json yang scale-nya sudah tertimpa.
+              if (info.fdv > 0 && info.price > 0) info.scale = info.fdv / info.price;
               let security = null;
               const cand = peekSignal(eng, info, rows);
               if (cand) {
