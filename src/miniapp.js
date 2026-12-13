@@ -58,7 +58,7 @@ details{margin-top:14px}summary{cursor:pointer;font-weight:800;color:#c6d0e2}
 <section class="card"><h2>RECENT ORDERS</h2><div id="orders"></div></section>
 </div>
 <details class="card"><summary>Detail — sinyal terakhir &amp; data</summary><div id="detail"></div></details>
-<div class="note">Backtest v2: expectancy +3,41%/trade, n=205, WR 45,4% — survivorship bias ada, belum bukti live, bukan janji profit. Paper ini menguji aturan yang sama persis ke depan.</div>
+<div class="note">Backtest v2: expectancy +3,41%/trade, n=205, WR 45,4% — survivorship bias ada, belum bukti live, bukan janji profit. Paper ini menguji aturan pullback yang sama + filter keamanan rata-rata (dev ≤3%, insiders ≤5%, sniped proxy <30%, fee/MC proxy, RugCheck) — populasi sinyal berubah dari backtest, hasil tidak sebanding langsung.</div>
 </main><script>
 const $=id=>document.getElementById(id);
 const usd=n=>'$'+Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
@@ -90,8 +90,8 @@ async function load(){
              ...s.closed.map(p=>({ts:p.exitTs||p.entryTs,name:p.name,tag:'SELL',tc:'sell',val:(p.netPct>=0?'+':'')+p.netPct+'%',vc:cls(p.netPct),sub:esc(p.exitReason)+' · '+p.holdHours+' jam · '+(p.pnlUsd>=0?'+':'')+usd(p.pnlUsd)}))]
              .sort((a,b)=>b.ts-a.ts).slice(0,12);
   $('orders').innerHTML=ord.length?'<table><tr><th>Tanggal</th><th>Token</th><th>Type</th><th>Hasil</th></tr>'+ord.map(o=>'<tr><td class="mut">'+when(o.ts)+'</td><td><span class="name">'+esc(o.name)+'</span><br><span class="mut">'+o.sub+'</span></td><td><span class="tag '+o.tc+'">'+o.tag+'</span></td><td class="'+(o.vc||'')+'"><b>'+o.val+'</b></td></tr>').join('')+'</table>':'<div class="s">Belum ada order.</div>';
-  $('detail').innerHTML='<p class="s">Sumber data: '+esc(s.data.kind||'-')+' · panggilan '+(s.data.calls||0)+' · error '+(s.data.errors||0)+' · 429 '+(s.data.rateLimited||0)+(s.data.lastError?'<br>Error terakhir: '+esc(s.data.lastError):'')+'</p>'
-   +'<h2>Sinyal terakhir</h2>'+(s.signals.length?'<table><tr><th>Token</th><th>MC</th><th>Pullback</th><th>Keputusan</th></tr>'+s.signals.map(x=>'<tr><td><span class="name">'+esc(x.name)+'</span><br><span class="mut">'+when(x.ts)+' · support '+x.touches+'x</span></td><td>'+big(x.mc)+'</td><td>'+(x.depth*100).toFixed(0)+'%</td><td class="mut">'+esc(x.decision)+'</td></tr>').join('')+'</table>':'<div class="s">Belum ada sinyal.</div>');
+  $('detail').innerHTML='<p class="s">Sumber data: '+esc(s.data.kind||'-')+' · panggilan '+(s.data.calls||0)+' · error '+(s.data.errors||0)+' · 429 '+(s.data.rateLimited||0)+(s.data.lastError?'<br>Error terakhir: '+esc(s.data.lastError):'')+(s.data.security?'<br>RugCheck kandidat: panggilan '+s.data.security.calls+' · cache '+s.data.security.cacheHits+' · error '+s.data.security.errors:'')+'</p>'
+   +'<h2>Sinyal terakhir</h2>'+(s.signals.length?'<table><tr><th>Token</th><th>MC</th><th>Pullback</th><th>Keputusan</th></tr>'+s.signals.map(x=>{const sec=x.security,m=sec&&sec.metrics||{};const why=sec?[...(sec.reasons||[]),...(sec.unverified||[])].join(', '):'';const met=sec?'dev '+(m.devPct??'—')+'% · insider '+(m.insiderPct??'—')+'% · sniped proxy '+(m.snipedPct??'—')+'% · fee/MC '+(m.feeMcRatio??'—'):'';return '<tr><td><span class="name">'+esc(x.name)+'</span><br><span class="mut">'+when(x.ts)+' · support '+x.touches+'x'+(met?'<br>'+esc(met):'')+'</span></td><td>'+big(x.mc)+'</td><td>'+(x.depth*100).toFixed(0)+'%</td><td class="mut">'+esc(x.decision)+(why?'<br>'+esc(why):'')+'</td></tr>';}).join('')+'</table>':'<div class="s">Belum ada sinyal.</div>');
  }catch(e){$('feed').textContent='Gagal memuat state, mencoba lagi…';}
 }
 load();setInterval(load,15000);

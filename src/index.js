@@ -4,6 +4,20 @@ import { fileURLToPath } from 'node:url';
 import { DataSource } from './data.js';
 import { PaperEngine } from './paper.js';
 import { startMiniApp } from './miniapp.js';
+import { evaluateSignal } from './strategy.js';
+import { SecurityChecker, evaluateSecurity } from './security.js';
+
+// Sinyal baru yang belum dievaluasi di pool ini (untuk cek keamanan
+// hanya pada kandidat, bukan seluruh watchlist).
+function peekSignal(eng, info, rows) {
+  const last = eng.state.lastEvaluated[info.pool] || 0;
+  for (let i = 96; i < rows.length; i++) {
+    if (rows[i][0] <= last) continue;
+    const sig = evaluateSignal(rows, i, info.scale);
+    if (sig) return sig;
+  }
+  return null;
+}
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cfg = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8'));
@@ -33,7 +47,10 @@ function demo() {
   rows[120] = [t0 + 120 * 900, 1.0, 1.03, 0.995, 1.02, 1000];
   rows[121] = [t0 + 121 * 900, 1.02, 1.35, 1.01, 1.30, 1000];
   const eng = new PaperEngine(cfg, fs.mkdtempSync('/tmp/midcap-demo-'));
-  const events = eng.processPool({ pool: 'DEMO', name: 'DEMO / SOL', scale: 200000 }, rows);
+  const clean = evaluateSecurity(
+    { devPct: 0, insiderPct: 0, snipedPct: 18, snipedSource: 'demo', totalHolders: 800, largestPct: 4, scoreNormalised: 12, rugged: false, mintAuthority: null, freezeAuthority: null },
+    { mcUsd: 204000, volumeUsd: 400000 }, {});
+  const events = eng.processPool({ pool: 'DEMO', mint: 'DEMO', name: 'DEMO / SOL', scale: 200000 }, rows, clean);
   console.log('[midcap] demo events:', events.map(([k, v]) => k + ':' + (v.decision || v.exitReason || '')).join(' '));
   console.log('[midcap] demo stats:', JSON.stringify(eng.stats()));
   if (!eng.state.closed.length) { console.error('[midcap] demo GAGAL: tidak ada trade tertutup'); process.exit(1); }
@@ -46,15 +63,20 @@ async function smoke() {
   console.log(`[midcap] smoke sumber=${ds.kind} watchlist=${pools.length} panggilan=${ds.calls} error=${ds.errors}`);
   if (pools[0]) {
     const rows = await ds.candles(pools[0].pool);
-    console.log(`[midcap] smoke pool pertama ${pools[0].name} fdv=$${Math.round(pools[0].fdv)} candle15m=${rows.length}`);
+    console.log(`[midcap] smoke pool pertama ${pools[0].name} fdv=$${Math.round(pools[0].fdv)} candle15m=${rows.length} mint=${pools[0].mint || '-'}`);
+    const checker = new SecurityChecker(cfg, { resolveMint: i => ds.poolMint(i) });
+    const vol = rows.reduce((a, r) => a + (r[5] || 0), 0);
+    const sec = await checker.check(pools[0], { mcUsd: pools[0].fdv, volumeUsd: vol });
+    console.log(`[midcap] smoke keamanan pass=${sec.pass} alasan=${[...sec.reasons, ...sec.unverified].join(',') || '-'} dev=${sec.metrics.devPct}% insider=${sec.metrics.insiderPct}% snipedProxy=${sec.metrics.snipedPct}% feeMcRatio=${sec.metrics.feeMcRatio}`);
   }
 }
 
 async function main() {
   const eng = new PaperEngine(cfg, dataDir);
   const ds = new DataSource();
-  startMiniApp(cfg.miniapp_port, () => eng.publicState({ kind: ds.kind, calls: ds.calls, errors: ds.errors, rateLimited: ds.rateLimited, lastError: ds.lastError }));
-  console.log(`[midcap] mulai: PAPER dipaksa (tidak ada jalur live), MC $100K-$500K pullback 25-60% support, TP+30/SL-15/time24j, biaya 1%, size $${cfg.size_usd}, maks ${cfg.max_positions} posisi, sumber ${ds.kind}, poll ${cfg.poll_minutes} menit`);
+  const checker = new SecurityChecker(cfg, { resolveMint: i => ds.poolMint(i) });
+  startMiniApp(cfg.miniapp_port, () => eng.publicState({ kind: ds.kind, calls: ds.calls, errors: ds.errors, rateLimited: ds.rateLimited, lastError: ds.lastError, security: checker.stats() }));
+  console.log(`[midcap] mulai: PAPER dipaksa (tidak ada jalur live), MC $100K-$500K pullback 25-60% support, TP+30/SL-15/time24j, biaya 1%, size $${cfg.size_usd}, maks ${cfg.max_positions} posisi, sumber ${ds.kind}, poll ${cfg.poll_minutes} menit, filter keamanan rata-rata RugCheck kandidat saja: dev<=${cfg.security_max_dev_pct ?? 3}% insiders<=${cfg.security_max_insider_pct ?? 5}% snipedProxy<${cfg.security_max_sniped_pct ?? 30}% fee/MCproxy>=${cfg.security_min_fee_mc_ratio ?? 0.0003} score<=${cfg.security_max_score ?? 70}`);
   let running = false;
   async function cycle() {
     if (running) return; running = true;
@@ -73,7 +95,14 @@ async function main() {
           if (rows.length) {
             // Skala MC diperbarui dari harga candle terakhir vs FDV discovery.
             info.scale = info.fdv / rows[rows.length - 1][4];
-            for (const [kind, v] of eng.processPool(info, rows)) {
+            let security = null;
+            const cand = peekSignal(eng, info, rows);
+            if (cand) {
+              const vol = rows.reduce((a, r) => a + (r[5] || 0), 0);
+              security = await checker.check(info, { mcUsd: cand.mc, volumeUsd: vol });
+              console.log(`[midcap] keamanan ${info.name} pass=${security.pass} alasan=${[...security.reasons, ...security.unverified].join(',') || '-'} dev=${security.metrics.devPct}% insider=${security.metrics.insiderPct}% snipedProxy=${security.metrics.snipedPct}% feeMcRatio=${security.metrics.feeMcRatio}`);
+            }
+            for (const [kind, v] of eng.processPool(info, rows, security)) {
               console.log(`[midcap] ${kind} ${v.name} ${v.decision || v.exitReason || ''} MC $${v.mc || '-'}`);
             }
           }

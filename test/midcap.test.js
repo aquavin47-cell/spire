@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import { evaluateSignal, checkExit, findSupport } from '../src/strategy.js';
 import { PaperEngine } from '../src/paper.js';
 import { renderMiniApp } from '../src/miniapp.js';
+import { evaluateSecurity, summarizeRugCheck, SecurityChecker } from '../src/security.js';
+import { mintFromPool } from '../src/data.js';
 
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
@@ -45,14 +47,18 @@ ok(checkExit(flat.slice(0, 10), 0, 1) === null, 'belum exit sebelum 96 candle');
 // Engine: order, exit, cooldown, persistensi.
 const cfg = JSON.parse(fs.readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
 const dir = fs.mkdtempSync('/tmp/midcap-test-');
+const cleanSec = evaluateSecurity(
+  { devPct: 0, insiderPct: 0, snipedPct: 18, totalHolders: 800, largestPct: 4, scoreNormalised: 12, rugged: false, mintAuthority: null, freezeAuthority: null },
+  { mcUsd: 204000, volumeUsd: 400000 }, {});
+ok(cleanSec.pass, 'filter keamanan clean lolos');
 const eng = new PaperEngine(cfg, dir);
-eng.processPool({ pool: 'P1', name: 'P1 / SOL', scale: 200000 }, r);
+eng.processPool({ pool: 'P1', mint: 'M1', name: 'P1 / SOL', scale: 200000 }, r, cleanSec);
 ok(eng.state.closed.length === 1 && eng.state.closed[0].exitReason === 'tp', 'engine order+exit TP');
 ok(eng.stats().balanceUsd === 1029, 'saldo paper 1000+29');
 eng.save();
 const eng2 = new PaperEngine(cfg, dir);
 ok(eng2.state.closed.length === 1, 'state persisten sesudah restart');
-eng2.processPool({ pool: 'P1', name: 'P1 / SOL', scale: 200000 }, r);
+eng2.processPool({ pool: 'P1', mint: 'M1', name: 'P1 / SOL', scale: 200000 }, r, cleanSec);
 ok(eng2.state.signals.length === 1, 'candle lama tidak dievaluasi ulang');
 
 // Mini App gelap elegan ala TradeXpro: sidebar, KPI, watchlist, orders.
@@ -61,5 +67,45 @@ ok(html.includes('PAPER TRADING') && html.includes('Saldo paper') && html.includ
 ok(html.includes('MY WATCH LIST') && html.includes('RECENT ORDERS') && html.includes('#07090d'), 'miniapp gelap watchlist+orders');
 ok(Array.isArray(eng.publicState().watch), 'state watchlist untuk tabel');
 ok(!html.includes('private'), 'miniapp tanpa data sensitif');
+
+
+// Filter keamanan rata-rata (bukan ketat): contoh clean user.
+const base = { devPct: 0, insiderPct: 0, snipedPct: 18, totalHolders: 800, largestPct: 4, scoreNormalised: 12, rugged: false, mintAuthority: null, freezeAuthority: null };
+const ctx = { mcUsd: 250000, volumeUsd: 400000 };
+ok(evaluateSecurity(base, ctx, {}).pass, 'dev0 insider0 sniped18 fee besar lolos');
+ok(evaluateSecurity({ ...base, devPct: 2.5, insiderPct: 3 }, ctx, {}).pass, 'rata-rata: dev2,5 insider3 tetap lolos');
+ok(!evaluateSecurity({ ...base, devPct: 8 }, ctx, {}).pass, 'dev tinggi ditolak');
+ok(!evaluateSecurity({ ...base, insiderPct: 12 }, ctx, {}).pass, 'insider tinggi ditolak');
+ok(!evaluateSecurity({ ...base, snipedPct: 45 }, ctx, {}).pass, 'sniped 45% ditolak (contoh user)');
+ok(evaluateSecurity({ ...base, snipedPct: 29 }, ctx, {}).pass, 'sniped 29% lolos');
+ok(!evaluateSecurity({ ...base, snipedPct: 30 }, ctx, {}).pass, 'sniped tepat 30% ditolak (<30)');
+ok(!evaluateSecurity(base, { mcUsd: 500000, volumeUsd: 10000 }, {}).pass, 'MC besar fee kecil ditolak');
+ok(!evaluateSecurity({ ...base, rugged: true }, ctx, {}).pass, 'rugged ditolak');
+ok(!evaluateSecurity({ ...base, freezeAuthority: 'X' }, ctx, {}).pass, 'freeze authority aktif ditolak');
+ok(!evaluateSecurity(null, ctx, {}).pass, 'RugCheck tidak tersedia = unverified ditolak');
+ok(evaluateSecurity({ ...base, scoreNormalised: null, totalHolders: null }, ctx, {}).pass, 'field minor hilang hanya peringatan (rata-rata)');
+// summarizeRugCheck: dev/insider/sniped proxy top10 ex-known.
+const sum = summarizeRugCheck({
+  mint: 'M', creator: 'C', creatorBalance: 0, token: { supply: 1000000, mintAuthority: null, freezeAuthority: null },
+  totalHolders: 500, rugged: false, score_normalised: 10,
+  knownAccounts: { POOL: { type: 'AMM' } },
+  topHolders: [{ owner: 'POOL', pct: 40 }, ...Array.from({ length: 10 }, (_, i) => ({ owner: 'H' + i, pct: 2 }))],
+  insiderNetworks: [],
+});
+ok(sum.devPct === 0 && sum.insiderPct === 0 && sum.snipedPct === 20, 'summarize dev0 insider0 sniped proxy top10=20');
+ok(mintFromPool({ relationships: { base_token: { data: { id: 'solana_11111111111111111111111111111111' } } } }) === '11111111111111111111111111111111', 'mint dari relationships pool');
+// Engine menolak sinyal kotor, tidak membuka order.
+const engDirty = new PaperEngine(cfg, fs.mkdtempSync('/tmp/midcap-dirty-'));
+const dirty = evaluateSecurity({ ...base, snipedPct: 45 }, ctx, {});
+engDirty.processPool({ pool: 'P2', mint: 'M2', name: 'P2 / SOL', scale: 200000 }, r, dirty);
+ok(engDirty.state.open.length === 0 && engDirty.state.closed.length === 0, 'sinyal kotor tidak jadi order');
+ok(engDirty.state.signals[0].decision === 'ditolak_filter_keamanan', 'keputusan ditolak_filter_keamanan tercatat');
+ok(engDirty.stats().securityRejected === 1, 'statistik securityRejected');
+// Checker cache: kandidat sama tidak fetch RugCheck dua kali.
+let fetches = 0;
+const checker = new SecurityChecker(cfg, { fetchFn: async () => { fetches++; return { ok: true, json: async () => ({ mint: 'M', creator: 'C', creatorBalance: 0, token: { supply: 1000, mintAuthority: null, freezeAuthority: null }, totalHolders: 500, rugged: false, score_normalised: 5, topHolders: Array.from({ length: 10 }, (_, i) => ({ owner: 'H' + i, pct: 1 })), insiderNetworks: [] }) }; } });
+const c1 = await checker.check({ pool: 'P', mint: 'Mint111111111111111111111111111111111' }, ctx);
+const c2 = await checker.check({ pool: 'P', mint: 'Mint111111111111111111111111111111111' }, ctx);
+ok(c1.pass && c2.pass && fetches === 1 && checker.stats().cacheHits === 1, 'checker cache RugCheck 60 menit');
 
 console.log(`midcap test PASS (${n} check)`);

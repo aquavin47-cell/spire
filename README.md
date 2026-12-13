@@ -1,7 +1,9 @@
 # midcap — bot paper pullback mid-cap
 
 Bot **paper terpisah** dari nixon. Tidak ada wallet, tidak ada jalur live,
-tidak ada private key. Aturan persis backtest v2
+tidak ada private key. Aturan pullback persis backtest v2 + filter
+keamanan token rata-rata (di bawah; populasi sinyal berubah dari
+backtest, hasil paper tidak sebanding langsung dengan +3,41%).
 (`midcap_pullback_backtest_v2`, n=205, expectancy +3,41%/trade, WR 45,4%,
 train +2,84% / test +4,26% — survivorship bias ada, belum bukti live).
 
@@ -15,6 +17,32 @@ train +2,84% / test +4,26% — survivorship bias ada, belum bukti live).
 - Exit: TP +30% / SL −15% (SL dicek dulu bila dua-duanya kena di candle
   yang sama) / time-stop 24 jam. Biaya model round-trip 1%.
 - Cooldown 24 jam per pool sesudah entry.
+
+## Filter keamanan (rata-rata, jangan ketat)
+
+Saring sampah ambil berlian, contoh clean user: dev hold rendah,
+insiders 0% (sudah buang barang), fees paid lumayan (jangan MC
+besar fee kecil), sniped tinggi (45%) tunggu turun under 20-30%.
+Dicek hanya pada kandidat sinyal via RugCheck publik tanpa key
+(cache 60 menit/mint), bukan 60 watchlist tiap siklus:
+
+- Dev (creator balance) ≤ 3% supply.
+- Insiders (insiderNetworks RugCheck) ≤ 5% — target 0%, toleransi
+  rata-rata.
+- Sniped < 30%. RugCheck tidak punya field sniped GMGN: proksi
+  jujur = top10 holder ex-pool/known (dilabeli `sniped_proxy`,
+  bukan angka GMGN).
+- Fee/MC proxy ≥ 0,0003 (0,03%): volume candle teramati ~50 jam
+  x tarif fee DEX ~0,25% / MC. Lower bound jendela pendek, bukan
+  lifetime fees paid GMGN; ambang sengaja rendah.
+- RugCheck: tidak rugged, mint/freeze authority renounced,
+  score ≤ 70, holder terbesar ≤ 15%. Holders <50 / score hilang
+  hanya peringatan.
+- Report RugCheck tidak tersedia / dev-insider-sniped tidak
+  terukur = ditolak `ditolak_filter_unverified`; gagal ambang =
+  `ditolak_filter_keamanan`. Sinyal tertolak tetap tercatat
+  beserta metriknya di log/Mini App supaya biaya saringan terukur.
+- Ambang di `config.json` (`security_*`).
 - Paper: modal acuan $1.000, size $100/trade, maks 5 posisi bersamaan
   (batas risiko asisten; backtest tidak membatasi posisi bersamaan).
 
@@ -28,13 +56,20 @@ opsional tapi polling membakar kredit Demo — tidak disarankan.
 ## Jalan di VPS
 
 ```
-cd ~ && git clone https://github.com/aquavin47-cell/midcap.git
+cd ~ && git clone https://github.com/aquavin47-cell/spire.git
 ```
 ```
-cd ~/midcap && npm test
+cd ~/spire && npm test
 ```
 ```
 pm2 start src/index.js --name midcap -- --midcap
+```
+Update sesudahnya:
+```
+cd ~/spire && git pull
+```
+```
+pm2 restart midcap --update-env
 ```
 
 Mini App gelap elegan ala TradeXpro: `http://<IP-VPS>:8789/` (sidebar,

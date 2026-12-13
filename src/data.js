@@ -3,6 +3,14 @@
 // (bentuk respons sama, tapi polling membakar kredit Demo).
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// Mint base token dari relationships GeckoTerminal/CoinGecko:
+// id berbentuk "solana_<mint>". Tanpa mint, RugCheck tidak bisa jalan.
+export function mintFromPool(p) {
+  const id = p?.relationships?.base_token?.data?.id || '';
+  const mint = String(id).replace(/^solana_/, '');
+  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint) ? mint : null;
+}
+
 export class DataSource {
   constructor(env = process.env) {
     this.kind = (env.DATA_SOURCE || 'geckoterminal').toLowerCase();
@@ -52,12 +60,18 @@ export class DataSource {
           const created = Date.parse(a.pool_created_at || '');
           if (Number.isFinite(created) && Date.now() - created < 24 * 3600 * 1000) continue;
           if (fdv >= cfg.discovery_fdv_min_usd && fdv <= cfg.discovery_fdv_max_usd && vol >= cfg.discovery_vol24_min_usd) {
-            pools.set(a.address, { pool: a.address, name: a.name || a.address.slice(0, 8), fdv, vol24: vol, price, scale: fdv / price, dex: url.includes('dexes') ? url.split('/')[4] : 'trending' });
+            pools.set(a.address, { pool: a.address, mint: mintFromPool(p), name: a.name || a.address.slice(0, 8), fdv, vol24: vol, price, scale: fdv / price, dex: url.includes('dexes') ? url.split('/')[4] : 'trending' });
           }
         }
       } catch (e) { if (e.status === 429) break; }
     }
     return [...pools.values()].sort((x, y) => y.vol24 - x.vol24).slice(0, cfg.watchlist_max);
+  }
+  // Resolve mint untuk watchlist lama yang belum punya mint.
+  async poolMint(info) {
+    if (info?.mint) return info.mint;
+    const d = await this.get(`/networks/solana/pools/${info.pool}?include=base_token`);
+    return mintFromPool(d.data);
   }
   // Candle 15m tertutup saja (candle berjalan dibuang), urut naik.
   async candles(pool, nowSec = Math.floor(Date.now() / 1000)) {

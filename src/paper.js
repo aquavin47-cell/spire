@@ -34,7 +34,9 @@ export class PaperEngine {
   }
   // Proses candle tertutup satu pool: exit posisi terbuka dulu, lalu sinyal
   // baru di candle yang belum dievaluasi (catch-up sesudah bot mati).
-  processPool(info, rows) {
+  // security: hasil evaluateSecurity untuk kandidat sinyal siklus ini
+  // (null = belum dicek -> ditolak unverified, exit tetap jalan).
+  processPool(info, rows, security = null) {
     const events = [];
     const pos = this.state.open.find(p => p.pool === info.pool);
     if (pos) {
@@ -52,10 +54,13 @@ export class PaperEngine {
       this.state.lastEvaluated[info.pool] = rows[i][0];
       const sig = evaluateSignal(rows, i, info.scale);
       if (!sig) continue;
-      const rec = { pool: info.pool, name: info.name, ...sig, mc: Math.round(sig.mc), depth: +sig.depth.toFixed(3) };
+      const rec = { pool: info.pool, mint: info.mint || null, name: info.name, ...sig, mc: Math.round(sig.mc), depth: +sig.depth.toFixed(3),
+        security: security ? { pass: security.pass, reasons: security.reasons, unverified: security.unverified, warnings: security.warnings, metrics: security.metrics } : null };
       const cooldownUntil = (this.state.lastEntryAt[info.pool] || 0) + RULES.cooldownSec;
       let decision = 'order';
-      if (this.state.open.some(p => p.pool === info.pool)) decision = 'ditolak_posisi_terbuka';
+      if (!security) decision = 'ditolak_filter_unverified';
+      else if (!security.pass) decision = 'ditolak_filter_keamanan';
+      else if (this.state.open.some(p => p.pool === info.pool)) decision = 'ditolak_posisi_terbuka';
       else if (sig.ts < cooldownUntil) decision = 'ditolak_cooldown_24j';
       else if (this.killActive()) decision = 'ditolak_kill_switch';
       else if (this.state.open.length >= this.cfg.max_positions) decision = 'ditolak_maks_posisi';
@@ -64,7 +69,7 @@ export class PaperEngine {
       if (this.state.signals.length > 500) this.state.signals = this.state.signals.slice(-500);
       this.log('signal', rec); events.push(['signal', rec]);
       if (decision === 'order') {
-        const p = { pool: info.pool, name: info.name, entryTs: sig.ts, entryPrice: sig.entryPrice, mc: rec.mc, depth: rec.depth, support: sig.support, touches: sig.touches, sizeUsd: this.cfg.size_usd };
+        const p = { pool: info.pool, mint: info.mint || null, name: info.name, entryTs: sig.ts, entryPrice: sig.entryPrice, mc: rec.mc, depth: rec.depth, support: sig.support, touches: sig.touches, sizeUsd: this.cfg.size_usd, security: rec.security };
         this.state.open.push(p);
         this.state.lastEntryAt[info.pool] = sig.ts;
         this.log('order_open', p); events.push(['open', p]);
@@ -91,6 +96,7 @@ export class PaperEngine {
       expectancyPct: c.length ? +(nets.reduce((a, b) => a + b, 0) / c.length).toFixed(2) : null,
       signals: this.state.signals.length,
       orders: this.state.signals.filter(s => s.decision === 'order').length,
+      securityRejected: this.state.signals.filter(s => String(s.decision).startsWith('ditolak_filter')).length,
     };
   }
   publicState(dataStats = {}) {
@@ -103,7 +109,7 @@ export class PaperEngine {
       stats: this.stats(), data: dataStats,
       open: s.open, closed: s.closed.slice(-20).reverse(),
       signals: s.signals.slice(-20).reverse(),
-      rules: 'MC $100K-$500K · pullback 25-60% high 24j · support ≥2x/12j + candle hijau · TP +30% / SL -15% / time 24j · biaya 1% · cooldown 24j',
+      rules: 'MC $100K-$500K · pullback 25-60% high 24j · support ≥2x/12j + candle hijau · filter keamanan rata-rata: dev ≤3% · insiders ≤5% (target 0) · sniped proxy <30% · fee/MC proxy ≥0,03% · RugCheck score ≤70, tidak rugged, mint/freeze renounced · TP +30% / SL -15% / time 24j · biaya 1% · cooldown 24j',
     };
   }
 }
