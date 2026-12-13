@@ -4,7 +4,7 @@ import { evaluateSignal, checkExit, findSupport } from '../src/strategy.js';
 import { PaperEngine } from '../src/paper.js';
 import { renderMiniApp } from '../src/miniapp.js';
 import { evaluateSecurity, summarizeRugCheck, SecurityChecker } from '../src/security.js';
-import { mintFromPool } from '../src/data.js';
+import { mintFromPool, DataSource, discoveryUrls } from '../src/data.js';
 
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
@@ -115,3 +115,18 @@ const c2 = await checker.check({ pool: 'P', mint: 'Mint1111111111111111111111111
 ok(c1.pass && c2.pass && fetches === 1 && checker.stats().cacheHits === 1, 'checker cache RugCheck 60 menit');
 
 console.log(`midcap test PASS (${n} check)`);
+
+// Pacing Gecko: maks 28 req/menit (<30), paralel, watchlist lebar, sweep cepat.
+ok(cfg.max_requests_per_minute === 28 && cfg.watchlist_max === 120 && cfg.poll_seconds === 30, 'config pacing 28/menit watchlist 120 jeda sweep 30 detik');
+ok(cfg.watchlist_max / cfg.max_requests_per_minute + cfg.poll_seconds / 60 < 5, 'siklus per pool di bawah 5 menit');
+ok(discoveryUrls(cfg).length === 25, 'discovery 25 request (trending 5 + 2 DEX x 10)');
+let inFlight = 0, maxInFlight = 0;
+const fakeFetch = async () => { inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); await new Promise(r => setTimeout(r, 70)); inFlight--; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ data: [] }) }; };
+const ds = new DataSource({}, cfg, { fetchFn: fakeFetch, intervalMs: 30, concurrency: 2 });
+ok(ds.maxReqPerMin === 28 && Math.ceil(60000 / 28) >= 2143, 'pacing default 28/menit interval >=2143ms');
+const t0 = Date.now();
+await Promise.all(Array.from({ length: 5 }, (_, i) => ds.get('/x' + i)));
+ok(Date.now() - t0 >= 110, 'start request dispacing, tidak burst');
+ok(maxInFlight === 2, 'request paralel sampai batas concurrency');
+ok(ds.calls === 5 && ds.errors === 0, 'semua request pacing sukses');
+console.log(`midcap pacing test PASS (${n} check total)`);

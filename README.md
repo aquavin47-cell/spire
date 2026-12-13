@@ -10,7 +10,7 @@ train +2,84% / test +4,26% — survivorship bias ada, belum bukti live).
 ## Aturan (tidak diubah dari backtest)
 
 - Universe: pool Solana trending + PumpSwap/Raydium, FDV $80K–$700K,
-  volume 24j ≥ $15K, watchlist maks 60 pool.
+  volume 24j ≥ $15K, watchlist maks 120 pool (dedupe per base token).
 - Entry (candle 15m tertutup): MC $100K–$500K, pullback 25–60% dari high
   24 jam, support disentuh ≥2x dalam 12 jam (tol 3%, pantulan ≥8%),
   candle hijau, low menyentuh support+3%, close di support −3%..+5%.
@@ -24,7 +24,7 @@ Saring sampah ambil berlian, contoh clean user: dev hold rendah,
 insiders 0% (sudah buang barang), fees paid lumayan (jangan MC
 besar fee kecil), sniped tinggi (45%) tunggu turun under 20-30%.
 Dicek hanya pada kandidat sinyal via RugCheck publik tanpa key
-(cache 60 menit/mint), bukan 60 watchlist tiap siklus:
+(cache 60 menit/mint), bukan 120 watchlist tiap siklus:
 
 - Dev (creator balance) ≤ 3% supply.
 - Insiders (insiderNetworks RugCheck) ≤ 5% — target 0%, toleransi
@@ -48,9 +48,20 @@ Dicek hanya pada kandidat sinyal via RugCheck publik tanpa key
 
 ## Data
 
-Default GeckoTerminal publik (gratis, tanpa key), poll 15 menit,
-discovery 30 menit, request diserialkan jeda 3 detik + retry backoff 429, 429 = berhenti
-siklus itu. `DATA_SOURCE=coingecko` + `COINGECKO_API_KEY` di `.env`
+Default GeckoTerminal publik (gratis, tanpa key), batas publik
+~30 req/menit dimaksimalkan dengan pacing start-to-start maks
+28 req/menit (margin aman) + 6 request paralel supaya latensi tidak
+membuang budget. Siklus 5 menit: sweep candle 120 pool pada
+28 req/menit ~4,3 menit + jeda 30 detik antar sweep, jadi tiap pool
+dicek tiap ~4,8 menit (dulu 60 pool tiap 15 menit). Discovery sejam
+sekali (trending 5 halaman + PumpSwap/Raydium 10 halaman/DEX =
+25 request); sweep yang berbarengan discovery ~5,7 menit. Posisi
+terbuka dicek duluan tiap sweep. Kena 429 = jeda global 60 detik
+(hormati Retry-After) lalu retry; gagal terus = berhenti sweep itu.
+Catatan jujur: candle sinyal tetap 15m tertutup — sweep lebih cepat
+menangkap candle close/exit TP-SL lebih awal dan watchlist lebih
+lebar menambah peluang sinyal, tapi tidak menciptakan sinyal baru
+per pool di antara candle. `DATA_SOURCE=coingecko` + `COINGECKO_API_KEY` di `.env`
 opsional tapi polling membakar kredit Demo — tidak disarankan.
 
 ## Jalan di VPS

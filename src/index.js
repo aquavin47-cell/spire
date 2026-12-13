@@ -58,7 +58,7 @@ function demo() {
 }
 
 async function smoke() {
-  const ds = new DataSource();
+  const ds = new DataSource(process.env, cfg);
   const pools = await ds.discover(cfg);
   console.log(`[midcap] smoke sumber=${ds.kind} watchlist=${pools.length} panggilan=${ds.calls} error=${ds.errors}`);
   if (pools[0]) {
@@ -73,10 +73,10 @@ async function smoke() {
 
 async function main() {
   const eng = new PaperEngine(cfg, dataDir);
-  const ds = new DataSource();
+  const ds = new DataSource(process.env, cfg);
   const checker = new SecurityChecker(cfg, { resolveMint: i => ds.poolMint(i) });
-  startMiniApp(cfg.miniapp_port, () => eng.publicState({ kind: ds.kind, calls: ds.calls, errors: ds.errors, rateLimited: ds.rateLimited, lastError: ds.lastError, security: checker.stats() }));
-  console.log(`[midcap] mulai: PAPER dipaksa (tidak ada jalur live), MC $100K-$500K pullback 25-60% support, TP+30/SL-15/time24j, biaya 1%, size $${cfg.size_usd}, maks ${cfg.max_positions} posisi, sumber ${ds.kind}, poll ${cfg.poll_minutes} menit, filter keamanan rata-rata RugCheck kandidat saja: dev<=${cfg.security_max_dev_pct ?? 3}% insiders<=${cfg.security_max_insider_pct ?? 5}% snipedProxy<${cfg.security_max_sniped_pct ?? 30}% fee/MCproxy>=${cfg.security_min_fee_mc_ratio ?? 0.0003} score<=${cfg.security_max_score ?? 70}`);
+  startMiniApp(cfg.miniapp_port, () => eng.publicState({ kind: ds.kind, calls: ds.calls, errors: ds.errors, rateLimited: ds.rateLimited, lastError: ds.lastError, maxReqPerMin: ds.maxReqPerMin, security: checker.stats() }));
+  console.log(`[midcap] mulai: PAPER dipaksa (tidak ada jalur live), MC $100K-$500K pullback 25-60% support, TP+30/SL-15/time24j, biaya 1%, size $${cfg.size_usd}, maks ${cfg.max_positions} posisi, sumber ${ds.kind} maks ${ds.maxReqPerMin} req/menit paralel ${ds.concurrency}, watchlist maks ${cfg.watchlist_max} pool, siklus ~5 menit/pool (jeda antar sweep ${cfg.poll_seconds ?? 30} detik), filter keamanan rata-rata RugCheck kandidat saja: dev<=${cfg.security_max_dev_pct ?? 3}% insiders<=${cfg.security_max_insider_pct ?? 5}% snipedProxy<${cfg.security_max_sniped_pct ?? 30}% fee/MCproxy>=${cfg.security_min_fee_mc_ratio ?? 0.0003} score<=${cfg.security_max_score ?? 70}`);
   let running = false;
   async function cycle() {
     if (running) return; running = true;
@@ -89,35 +89,49 @@ async function main() {
         eng.state.lastDiscoveryAt = now;
         console.log(`[midcap] discovery: watchlist ${eng.state.watchlist.length} pool`);
       }
-      for (const info of eng.state.watchlist) {
-        try {
-          const rows = await ds.candles(info.pool);
-          if (rows.length) {
-            // Skala MC diperbarui dari harga candle terakhir vs FDV discovery.
-            info.scale = info.fdv / rows[rows.length - 1][4];
-            let security = null;
-            const cand = peekSignal(eng, info, rows);
-            if (cand) {
-              const vol = rows.reduce((a, r) => a + (r[5] || 0), 0);
-              security = await checker.check(info, { mcUsd: cand.mc, volumeUsd: vol });
-              console.log(`[midcap] keamanan ${info.name} pass=${security.pass} alasan=${[...security.reasons, ...security.unverified].join(',') || '-'} dev=${security.metrics.devPct}% insider=${security.metrics.insiderPct}% snipedProxy=${security.metrics.snipedPct}% feeMcRatio=${security.metrics.feeMcRatio}`);
+      // Sweep paralel lewat pacing DataSource (maks 28 req/menit):
+      // posisi terbuka dicek duluan supaya exit TP/SL tidak menunggu
+      // 120 pool, sisanya urut volume discovery.
+      const openPools = new Set(eng.state.open.map(p => p.pool));
+      const queue = [...eng.state.watchlist].sort((a, b) => (openPools.has(b.pool) ? 1 : 0) - (openPools.has(a.pool) ? 1 : 0));
+      let stopped429 = false;
+      const workers = Array.from({ length: Math.min(cfg.request_concurrency ?? 6, queue.length) }, async () => {
+        while (queue.length && !stopped429) {
+          const info = queue.shift();
+          try {
+            const rows = await ds.candles(info.pool);
+            if (rows.length) {
+              info.scale = info.fdv / rows[rows.length - 1][4];
+              let security = null;
+              const cand = peekSignal(eng, info, rows);
+              if (cand) {
+                const vol = rows.reduce((a, r) => a + (r[5] || 0), 0);
+                security = await checker.check(info, { mcUsd: cand.mc, volumeUsd: vol });
+                console.log(`[midcap] keamanan ${info.name} pass=${security.pass} alasan=${[...security.reasons, ...security.unverified].join(',') || '-'} dev=${security.metrics.devPct}% insider=${security.metrics.insiderPct}% snipedProxy=${security.metrics.snipedPct}% feeMcRatio=${security.metrics.feeMcRatio}`);
+              }
+              for (const [kind, v] of eng.processPool(info, rows, security)) {
+                console.log(`[midcap] ${kind} ${v.name} ${v.decision || v.exitReason || ''} MC $${v.mc || '-'}`);
+              }
             }
-            for (const [kind, v] of eng.processPool(info, rows, security)) {
-              console.log(`[midcap] ${kind} ${v.name} ${v.decision || v.exitReason || ''} MC $${v.mc || '-'}`);
-            }
+          } catch (e) {
+            if (e.status === 429) { stopped429 = true; console.log('[midcap] 429, siklus berhenti, lanjut sweep berikut'); }
           }
-        } catch (e) {
-          if (e.status === 429) { console.log('[midcap] 429, siklus berhenti, lanjut poll berikut'); break; }
         }
-      }
+      });
+      await Promise.all(workers);
       eng.state.cycles++; eng.state.lastCycleAt = Date.now(); eng.save();
       const s = eng.stats();
       console.log(`[midcap] siklus ${eng.state.cycles}: saldo paper $${s.balanceUsd} PnL $${s.pnlUsd} trade ${s.trades} terbuka ${s.open} sinyal ${s.signals}`);
     } catch (e) { console.error('[midcap] siklus error:', e.message); }
     running = false;
   }
-  await cycle();
-  setInterval(cycle, cfg.poll_minutes * 60000);
+  // Siklus 5 menit: sweep 120 pool pada 28 req/menit ~4,3 menit
+  // + jeda 30 detik = tiap pool dicek tiap ~4,8 menit (dulu 15).
+  // Sweep yang berbarengan discovery sejam sekali ~5,7 menit.
+  for (;;) {
+    await cycle();
+    await new Promise(r => setTimeout(r, (cfg.poll_seconds ?? 30) * 1000));
+  }
 }
 
 const arg = process.argv[2];

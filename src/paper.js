@@ -133,7 +133,7 @@ export class PaperEngine {
       mode: 'paper', startedAt: s.startedAt, cycles: s.cycles,
       lastCycleAt: s.lastCycleAt, lastDiscoveryAt: s.lastDiscoveryAt,
       watchlist: s.watchlist.length, kill: this.killActive(),
-      watch: s.watchlist.slice(0, 12).map(w => ({ name: w.name, fdv: Math.round(w.fdv || 0), vol24: Math.round(w.vol24 || 0), dex: w.dex || '-' })),
+      watch: s.watchlist.slice(0, 150).map(w => ({ name: w.name, fdv: Math.round(w.fdv || 0), vol24: Math.round(w.vol24 || 0), dex: w.dex || '-' })),
       stats: this.stats(), data: dataStats,
       open: s.open, closed: s.closed.slice(-20).reverse(),
       signals: s.signals.slice(-20).reverse(),

@@ -81,8 +81,9 @@ let WATCH=[];
 function renderWatch(){
  const q=($('q').value||'').toLowerCase();
  const rows=WATCH.filter(w=>w.name.toLowerCase().includes(q));
- const html=rows.length?'<table><tr><th>Token</th><th>MC</th><th>Vol 24j</th><th>DEX</th></tr>'+rows.map(w=>'<tr><td class="name">'+esc(w.name)+'</td><td>'+big(w.fdv)+'</td><td>'+big(w.vol24)+'</td><td class="mut">'+esc(w.dex)+'</td></tr>').join('')+'</table>':'<div class="s">Watchlist kosong / tidak cocok.</div>';
- $('watch').innerHTML=html; $('watchFull').innerHTML=html;
+ const tbl=list=>list.length?'<table><tr><th>Token</th><th>MC</th><th>Vol 24j</th><th>DEX</th></tr>'+list.map(w=>'<tr><td class="name">'+esc(w.name)+'</td><td>'+big(w.fdv)+'</td><td>'+big(w.vol24)+'</td><td class="mut">'+esc(w.dex)+'</td></tr>').join('')+'</table>':'<div class="s">Watchlist kosong / tidak cocok.</div>';
+ $('watch').innerHTML=tbl(rows.slice(0,12))+(rows.length>12?'<div class="s">'+rows.length+' pool terpantau — semua di menu Watchlist.</div>':'');
+ $('watchFull').innerHTML=tbl(rows);
 }
 $('q').addEventListener('input',renderWatch);
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{
@@ -119,7 +120,7 @@ async function load(){
   // Recent Orders simpel saja; detail lengkap hanya di menu Orders.
   $('orders').innerHTML=ord.length?'<table><tr><th>Tanggal</th><th>Token</th><th>Type</th><th>Hasil</th></tr>'+ord.slice(0,6).map(o=>'<tr><td class="mut">'+when(o.ts)+'</td><td class="name">'+esc(o.name)+'</td><td><span class="tag '+o.tc+'">'+o.tag+'</span></td><td class="'+(o.vc||'')+'"><b>'+o.val+'</b></td></tr>').join('')+'</table>':'<div class="s">Belum ada order.</div>';
   $('ordersFull').innerHTML=ord.length?ord.map(o=>'<div class="ord"><span class="name">'+esc(o.name)+'</span> <span class="tag '+o.tc+'">'+o.tag+'</span> <b class="'+(o.vc||'')+'">'+o.val+'</b><div class="sub">'+o.sub+'</div></div>').join(''):'<div class="s">Belum ada order.</div>';
-  $('detail').innerHTML='<p class="s">Sumber data: '+esc(s.data.kind||'-')+' · panggilan '+(s.data.calls||0)+' · error '+(s.data.errors||0)+' · 429 '+(s.data.rateLimited||0)+(s.data.lastError?'<br>Error terakhir: '+esc(s.data.lastError):'')+(s.data.security?'<br>RugCheck kandidat: panggilan '+s.data.security.calls+' · cache '+s.data.security.cacheHits+' · error '+s.data.security.errors:'')+'</p>'
+  $('detail').innerHTML='<p class="s">Sumber data: '+esc(s.data.kind||'-')+' · panggilan '+(s.data.calls||0)+' · error '+(s.data.errors||0)+' · 429 '+(s.data.rateLimited||0)+' · pacing maks '+(s.data.maxReqPerMin||28)+' req/menit'+(s.data.lastError?'<br>Error terakhir: '+esc(s.data.lastError):'')+(s.data.security?'<br>RugCheck kandidat: panggilan '+s.data.security.calls+' · cache '+s.data.security.cacheHits+' · error '+s.data.security.errors:'')+'</p>'
    +'<h2>Sinyal terakhir</h2>'+(s.signals.length?'<table><tr><th>Token</th><th>MC</th><th>Pullback</th><th>Keputusan</th></tr>'+s.signals.map(x=>{const sec=x.security,m=sec&&sec.metrics||{};const why=sec?[...(sec.reasons||[]),...(sec.unverified||[])].join(', '):'';const met=sec?'dev '+(m.devPct??'—')+'% · insider '+(m.insiderPct??'—')+'% · sniped proxy '+(m.snipedPct??'—')+'% · fee/MC '+(m.feeMcRatio??'—'):'';return '<tr><td><span class="name">'+esc(x.name)+'</span><br><span class="mut">'+when(x.ts)+' · support '+x.touches+'x'+(met?'<br>'+esc(met):'')+'</span></td><td>'+big(x.mc)+'</td><td>'+(x.depth*100).toFixed(0)+'%</td><td class="mut">'+esc(x.decision)+(why?'<br>'+esc(why):'')+'</td></tr>';}).join('')+'</table>':'<div class="s">Belum ada sinyal.</div>');
  }catch(e){$('feed').textContent='Gagal memuat state, mencoba lagi…';}
 }

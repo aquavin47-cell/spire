@@ -1,19 +1,23 @@
 {
   "cooldown_hours": 24,
   "cost_pct": 1,
+  "discovery_dex_pages": 10,
   "discovery_fdv_max_usd": 700000,
   "discovery_fdv_min_usd": 80000,
-  "discovery_minutes": 30,
+  "discovery_minutes": 60,
+  "discovery_trending_pages": 5,
   "discovery_vol24_min_usd": 15000,
   "max_positions": 5,
+  "max_requests_per_minute": 28,
   "mc_max_usd": 500000,
   "mc_min_usd": 100000,
   "miniapp_port": 8789,
   "paper_balance_usd": 1000,
   "paper_only": true,
-  "poll_minutes": 15,
+  "poll_seconds": 30,
   "pullback_max": 0.6,
   "pullback_min": 0.25,
+  "request_concurrency": 6,
   "security_cache_minutes": 60,
   "security_fee_rate": 0.0025,
   "security_max_dev_pct": 3,
@@ -27,5 +31,5 @@
   "sl_pct": -15,
   "time_stop_hours": 24,
   "tp_pct": 30,
-  "watchlist_max": 60
+  "watchlist_max": 120
 }
