@@ -54,6 +54,10 @@ ok(cleanSec.pass, 'filter keamanan clean lolos');
 const eng = new PaperEngine(cfg, dir);
 eng.processPool({ pool: 'P1', mint: 'M1', name: 'P1 / SOL', scale: 200000 }, r, cleanSec);
 ok(eng.state.closed.length === 1 && eng.state.closed[0].exitReason === 'tp', 'engine order+exit TP');
+const cl = eng.state.closed[0];
+ok(cl.entryMc === 204000 && cl.exitMc === Math.round(204000 * 1.3), 'detail order MC open->close TP');
+ok(cl.pullbackPct >= 25 && cl.pullbackPct <= 60 && cl.high24Mc > cl.entryMc && cl.supportMc > 0, 'detail pullback % + high24 MC + support MC');
+ok(cl.tpMc === Math.round(cl.entryMc * 1.3) && cl.slMc === Math.round(cl.entryMc * 0.85) && cl.grossPct === 30 && cl.netPct === 29, 'detail target TP/SL MC + gross/net');
 ok(eng.stats().balanceUsd === 1029, 'saldo paper 1000+29');
 eng.save();
 const eng2 = new PaperEngine(cfg, dir);
@@ -63,8 +67,9 @@ ok(eng2.state.signals.length === 1, 'candle lama tidak dievaluasi ulang');
 
 // Mini App gelap elegan ala TradeXpro: sidebar, KPI, watchlist, orders.
 const html = renderMiniApp();
-ok(html.includes('PAPER TRADING') && html.includes('Saldo paper') && html.includes('Posisi terbuka'), 'miniapp badge + kartu utama');
+ok(html.includes('PAPER TRADING') && html.includes('Saldo paper') && html.includes('Open position'), 'miniapp badge + kartu utama');
 ok(html.includes('MY WATCH LIST') && html.includes('RECENT ORDERS') && html.includes('#07090d'), 'miniapp gelap watchlist+orders');
+ok(html.includes('MC ') && html.includes('Pullback entry') && html.includes('high 24j') && html.includes('Unrealized net') && html.includes('TP +30% di MC'), 'miniapp detail sub-order MC/pullback/target');
 ok(Array.isArray(eng.publicState().watch), 'state watchlist untuk tabel');
 ok(!html.includes('private'), 'miniapp tanpa data sensitif');
 

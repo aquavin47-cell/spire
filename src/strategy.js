@@ -54,12 +54,13 @@ export function checkExit(rows, entryTs, entryPrice, cfg = RULES) {
   const after = rows.filter(r => r[0] > entryTs);
   for (let k = 0; k < Math.min(after.length, cfg.timeStopCandles); k++) {
     const [, , hi, lo] = after[k];
-    if (lo <= entryPrice * (1 + cfg.sl)) return { reason: 'sl', ts: after[k][0], netPct: cfg.sl * 100 - cfg.costPct, holdCandles: k + 1 };
-    if (hi >= entryPrice * (1 + cfg.tp)) return { reason: 'tp', ts: after[k][0], netPct: cfg.tp * 100 - cfg.costPct, holdCandles: k + 1 };
+    if (lo <= entryPrice * (1 + cfg.sl)) return { reason: 'sl', ts: after[k][0], exitPrice: entryPrice * (1 + cfg.sl), grossPct: cfg.sl * 100, netPct: cfg.sl * 100 - cfg.costPct, holdCandles: k + 1 };
+    if (hi >= entryPrice * (1 + cfg.tp)) return { reason: 'tp', ts: after[k][0], exitPrice: entryPrice * (1 + cfg.tp), grossPct: cfg.tp * 100, netPct: cfg.tp * 100 - cfg.costPct, holdCandles: k + 1 };
   }
   if (after.length >= cfg.timeStopCandles) {
     const r = after[cfg.timeStopCandles - 1];
-    return { reason: 'time', ts: r[0], netPct: (r[4] / entryPrice - 1) * 100 - cfg.costPct, holdCandles: cfg.timeStopCandles };
+    const grossPct = (r[4] / entryPrice - 1) * 100;
+    return { reason: 'time', ts: r[0], exitPrice: r[4], grossPct, netPct: grossPct - cfg.costPct, holdCandles: cfg.timeStopCandles };
   }
   return null;
 }

@@ -86,8 +86,18 @@ async function load(){
   +'<div class="card hl"><div class="k">PnL paper</div><div class="v '+cls(t.pnlUsd)+'">'+(t.pnlUsd>=0?'+':'')+usd(t.pnlUsd)+'</div><div class="s">expectancy '+(t.expectancyPct==null?'—':t.expectancyPct+'%')+' · WR '+(t.wr==null?'—':t.wr+'%')+'</div></div>'
   +'<div class="card"><div class="k">Available cash</div><div class="v">'+usd(avail)+'</div><span class="pill">READY TO INVEST</span></div>'
   +'<div class="card"><div class="k">Open position</div><div class="v pos">'+t.open+'</div><span class="pill">ACTIVE TRADE</span><div class="s">'+t.trades+' trade tertutup · '+t.signals+' sinyal</div></div>';
-  const ord=[...s.open.map(p=>({ts:p.entryTs,name:p.name,tag:'BUY',tc:'open',val:'MC '+big(p.mc),sub:'Posisi terbuka · pullback '+(p.depth*100).toFixed(0)+'% · TP +30% / SL -15%'})),
-             ...s.closed.map(p=>({ts:p.exitTs||p.entryTs,name:p.name,tag:'SELL',tc:'sell',val:(p.netPct>=0?'+':'')+p.netPct+'%',vc:cls(p.netPct),sub:esc(p.exitReason)+' · '+p.holdHours+' jam · '+(p.pnlUsd>=0?'+':'')+usd(p.pnlUsd)}))]
+  const secLine=p=>{const m=p.security&&p.security.metrics;return m?'dev '+(m.devPct??'—')+'% · insider '+(m.insiderPct??'—')+'% · sniped proxy '+(m.snipedPct??'—')+'% · fee/MC '+(m.feeMcRatio??'—'):'';};
+  const pull=p=>p.pullbackPct??(p.depth!=null?+(p.depth*100).toFixed(1):null);
+  const ord=[...s.open.map(p=>{const em=p.entryMc||p.mc,cm=p.currentMc||em;return {ts:p.entryTs,name:p.name,tag:'BUY',tc:'open',val:'MC '+big(em)+' → '+big(cm),vc:cls(p.unrealizedPct||0),
+      sub:'Open '+when(p.entryTs)+' · pullback '+(pull(p)??'—')+'% dari high 24j '+(p.high24Mc?big(p.high24Mc):'—')
+        +'<br>Support '+(p.supportMc?big(p.supportMc):'—')+' · sentuh '+(p.touches??'—')+'x · size '+usd(p.sizeUsd||100)
+        +'<br>TP +30% di MC '+big(p.tpMc||em*1.3)+' · SL -15% di MC '+big(p.slMc||em*0.85)+' · time-stop 24j'
+        +'<br>Unrealized net '+((p.unrealizedPct??0)>=0?'+':'')+(p.unrealizedPct??0)+'% (sesudah biaya 1%)'+(secLine(p)?'<br>'+esc(secLine(p)):'')};}),
+             ...s.closed.map(p=>{const em=p.entryMc||p.mc,xm=p.exitMc||Math.round(em*(1+((p.netPct||0)+1)/100));return {ts:p.exitTs||p.entryTs,name:p.name,tag:'SELL',tc:'sell',val:(p.netPct>=0?'+':'')+p.netPct+'%',vc:cls(p.netPct),
+      sub:'Open '+when(p.entryTs)+' MC '+big(em)+' → Close '+when(p.exitTs||p.entryTs)+' MC '+big(xm)
+        +'<br>Pullback entry '+(pull(p)??'—')+'% dari high 24j '+(p.high24Mc?big(p.high24Mc):'—')+' · support '+(p.supportMc?big(p.supportMc):'—')+' · sentuh '+(p.touches??'—')+'x'
+        +'<br>Exit '+esc(String(p.exitReason||'').toUpperCase())+' · hold '+p.holdHours+' jam · gross '+((p.grossPct??((p.netPct||0)+1))>=0?'+':'')+(p.grossPct??((p.netPct||0)+1))+'% · net '+(p.netPct>=0?'+':'')+p.netPct+'% · PnL '+(p.pnlUsd>=0?'+':'')+usd(p.pnlUsd)+' · size '+usd(p.sizeUsd||100)
+        +(secLine(p)?'<br>'+esc(secLine(p)):'')};})]
              .sort((a,b)=>b.ts-a.ts).slice(0,12);
   $('orders').innerHTML=ord.length?'<table><tr><th>Tanggal</th><th>Token</th><th>Type</th><th>Hasil</th></tr>'+ord.map(o=>'<tr><td class="mut">'+when(o.ts)+'</td><td><span class="name">'+esc(o.name)+'</span><br><span class="mut">'+o.sub+'</span></td><td><span class="tag '+o.tc+'">'+o.tag+'</span></td><td class="'+(o.vc||'')+'"><b>'+o.val+'</b></td></tr>').join('')+'</table>':'<div class="s">Belum ada order.</div>';
   $('detail').innerHTML='<p class="s">Sumber data: '+esc(s.data.kind||'-')+' · panggilan '+(s.data.calls||0)+' · error '+(s.data.errors||0)+' · 429 '+(s.data.rateLimited||0)+(s.data.lastError?'<br>Error terakhir: '+esc(s.data.lastError):'')+(s.data.security?'<br>RugCheck kandidat: panggilan '+s.data.security.calls+' · cache '+s.data.security.cacheHits+' · error '+s.data.security.errors:'')+'</p>'

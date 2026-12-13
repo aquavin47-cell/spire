@@ -73,7 +73,11 @@ pm2 restart midcap --update-env
 ```
 
 Mini App gelap elegan ala TradeXpro: `http://<IP-VPS>:8789/` (sidebar,
-kartu saldo/PnL/cash/open, tabel watchlist + recent orders; detail dilipat). State persisten di `data/state.json`,
+kartu saldo/PnL/cash/open, tabel watchlist + recent orders; detail dilipat).
+Sub-baris tiap order: waktu open/close, MC open→sekarang/close,
+pullback % dari high 24j (MC), support (MC) + jumlah sentuhan, target
+TP/SL dalam MC, unrealized/gross/net %, PnL $, size, hold, alasan exit,
+dan metrik keamanan (dev/insider/sniped proxy/fee-MC). State persisten di `data/state.json`,
 log di `data/midcap.jsonl`. Kill switch entry: file `data/KILL` atau
 `MIDCAP_KILL_SWITCH=1` (posisi terbuka tetap dievaluasi exit).
 Stop hanya bot ini: `pkill -f "src/index.js --midcap"` atau `pm2 stop midcap`.

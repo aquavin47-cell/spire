@@ -32,6 +32,18 @@ export class PaperEngine {
   killActive() {
     return process.env.MIDCAP_KILL_SWITCH === '1' || fs.existsSync(path.join(this.dataDir, 'KILL'));
   }
+  // Detail order untuk Mini App/log: MC open->close diturunkan dari rasio
+  // harga (supply diasumsikan konstan, sama seperti skala MC sinyal).
+  _closedRecord(pos, ex) {
+    const entryMc = pos.entryMc || pos.mc || null;
+    const exitMc = entryMc && ex.exitPrice && pos.entryPrice ? Math.round(entryMc * ex.exitPrice / pos.entryPrice) : null;
+    return { ...pos, entryMc, exitTs: ex.ts, exitReason: ex.reason,
+      exitPrice: ex.exitPrice ?? null, exitMc,
+      grossPct: ex.grossPct == null ? null : +ex.grossPct.toFixed(2),
+      netPct: +ex.netPct.toFixed(2),
+      pnlUsd: +(this.cfg.size_usd * ex.netPct / 100).toFixed(2),
+      holdHours: +(ex.holdCandles / 4).toFixed(2) };
+  }
   // Proses candle tertutup satu pool: exit posisi terbuka dulu, lalu sinyal
   // baru di candle yang belum dievaluasi (catch-up sesudah bot mati).
   // security: hasil evaluateSecurity untuk kandidat sinyal siklus ini
@@ -40,10 +52,19 @@ export class PaperEngine {
     const events = [];
     const pos = this.state.open.find(p => p.pool === info.pool);
     if (pos) {
+      // MC sekarang untuk detail posisi terbuka (close candle terakhir).
+      const lastRow = rows[rows.length - 1];
+      if (lastRow && lastRow[0] >= pos.entryTs && pos.entryPrice > 0) {
+        const entryMc = pos.entryMc || pos.mc || null;
+        pos.entryMc = entryMc;
+        pos.currentTs = lastRow[0]; pos.currentPrice = lastRow[4];
+        pos.currentMc = entryMc ? Math.round(entryMc * lastRow[4] / pos.entryPrice) : null;
+        pos.unrealizedPct = +((lastRow[4] / pos.entryPrice - 1) * 100 - RULES.costPct).toFixed(2);
+      }
       const ex = checkExit(rows, pos.entryTs, pos.entryPrice);
       if (ex) {
         this.state.open = this.state.open.filter(p => p !== pos);
-        const closed = { ...pos, exitTs: ex.ts, exitReason: ex.reason, netPct: +ex.netPct.toFixed(2), pnlUsd: +(this.cfg.size_usd * ex.netPct / 100).toFixed(2), holdHours: +(ex.holdCandles / 4).toFixed(2) };
+        const closed = this._closedRecord(pos, ex);
         this.state.closed.push(closed);
         this.log('order_exit', closed); events.push(['exit', closed]);
       }
@@ -69,7 +90,14 @@ export class PaperEngine {
       if (this.state.signals.length > 500) this.state.signals = this.state.signals.slice(-500);
       this.log('signal', rec); events.push(['signal', rec]);
       if (decision === 'order') {
-        const p = { pool: info.pool, mint: info.mint || null, name: info.name, entryTs: sig.ts, entryPrice: sig.entryPrice, mc: rec.mc, depth: rec.depth, support: sig.support, touches: sig.touches, sizeUsd: this.cfg.size_usd, security: rec.security };
+        const scale = sig.entryPrice > 0 ? sig.mc / sig.entryPrice : 0;
+        const p = { pool: info.pool, mint: info.mint || null, name: info.name, entryTs: sig.ts, entryPrice: sig.entryPrice,
+          mc: rec.mc, entryMc: rec.mc, depth: rec.depth, pullbackPct: +(rec.depth * 100).toFixed(1),
+          high24: sig.high24, high24Mc: scale ? Math.round(sig.high24 * scale) : null,
+          support: sig.support, supportMc: scale ? Math.round(sig.support * scale) : null, touches: sig.touches,
+          tpMc: Math.round(rec.mc * (1 + RULES.tp)), slMc: Math.round(rec.mc * (1 + RULES.sl)),
+          currentTs: sig.ts, currentPrice: sig.entryPrice, currentMc: rec.mc, unrealizedPct: -RULES.costPct,
+          sizeUsd: this.cfg.size_usd, security: rec.security };
         this.state.open.push(p);
         this.state.lastEntryAt[info.pool] = sig.ts;
         this.log('order_open', p); events.push(['open', p]);
@@ -77,7 +105,7 @@ export class PaperEngine {
         const ex = checkExit(rows, p.entryTs, p.entryPrice);
         if (ex) {
           this.state.open = this.state.open.filter(x => x !== p);
-          const closed = { ...p, exitTs: ex.ts, exitReason: ex.reason, netPct: +ex.netPct.toFixed(2), pnlUsd: +(this.cfg.size_usd * ex.netPct / 100).toFixed(2), holdHours: +(ex.holdCandles / 4).toFixed(2) };
+          const closed = this._closedRecord(p, ex);
           this.state.closed.push(closed);
           this.log('order_exit', closed); events.push(['exit', closed]);
         }
